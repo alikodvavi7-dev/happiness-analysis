@@ -1,0 +1,157 @@
+---
+title: "Happiness Index of Country"
+output: html_document
+date: "2026-07-31"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+The purpose of this analysis is to investigate the factors that contribute to a country's happiness score such as freedom, trust on the government and economy. The data is first loaded and cleaned. 
+
+```{r t1}
+library(tidyverse)
+data <- read.csv("happiness.csv")
+sum(is.na(data))
+library(janitor)
+data <- clean_names(data)
+data <- na.omit(data)
+nrow(data)
+glimpse(data)
+
+summary(data)
+
+library(psych)
+describe(data[, sapply(data, is.numeric)])
+```
+
+
+Exploratory Data Analysis (EDA)
+
+
+```{r t2}
+library(corrplot)
+num_data <- data %>% select(where(is.numeric))
+corr <- cor(num_data, use = "complete.obs")
+corr_plot <- corrplot(corr, method = "color", type = "lower", tl.col = "black", title = "Correlation Heatmap of Happiness Index")
+corr_plot
+
+plot1 <- ggplot(data, aes(economy_gdp_per_capita, happiness_score)) + geom_point(alpha = 0.6) + geom_smooth(method = "lm", color = "red") + facet_wrap(~ region) + labs(title = "GDP vs Happiness", x = "GDP per capital", y = "Happiness Score") + theme_minimal()
+plot1
+
+plot2 <- ggplot(data, aes(economy_gdp_per_capita))  + geom_density(color = "darkgreen", linewidth = 1) + labs(title = "Distribution of GDP per Capita", x = "GDP", y = "Density") + theme_minimal()
+plot2
+
+library(GGally)
+ggpairs(data %>% select(happiness_score, economy_gdp_per_capita,family, freedom, generosity)) + theme_bw()
+
+diff_by_region <- data %>% group_by(region)  %>% summarise(mean_happiness = mean(happiness_score, na.rm = TRUE), mean_gdp = mean(economy_gdp_per_capita, na.rm = TRUE)) %>% arrange(desc(mean_happiness))
+diff_by_region
+
+plot3 <- ggplot(data, aes(region, happiness_score, fill = region)) + geom_boxplot() + coord_flip() + labs(title = "Happiness by Region", x = "Region", y = "Happiness Score")
+plot3
+```
+
+Using different machine learning models of the data
+
+```{r t3}
+
+#multilinear regression model
+linear <- lm(happiness_score ~ economy_gdp_per_capita + family + health_life_expectancy + freedom + trust_government_corruption + generosity, data = data)
+summary(linear)
+
+#xgboost 
+library(caret)
+library(xgboost)
+
+data_new <- data %>% select(-c(happiness_rank, country, region))
+head(data_new)
+
+set.seed(222)
+x <- as.matrix(data_new[,-1])
+y <- data_new$happiness_score 
+
+partition <- createDataPartition(y, p = 0.8, list = FALSE)
+train_x <- x[partition, ]
+test_x <- x[-partition, ]
+train_y <- y[partition]
+test_y <- y[-partition]
+
+model <- xgboost(
+data = train_x,
+label = train_y,
+nrounds = 150,
+objective = "reg:squarederror",
+verbose = 0
+)
+
+pred <- predict(model, test_x)
+rmse <- sqrt(mean((pred - test_y) ^ 2))
+r2 <- cor(pred, test_y) ^ 2
+
+cat("XGBoost RMSE:", round(rmse,3), "\n R square:" , round(r2, 3))
+
+importance <- xgb.importance(model = model)
+xgb.plot.importance(importance, top_n = 10)
+
+#svr 
+library(e1071)
+svr <- svm(
+x = train_x,
+y = train_y,
+type = "eps-regression",
+kernel = "radial",
+cost = 10,
+epsilon = 0.1
+)
+
+pred_svr <- predict(svr, test_x)
+rmse_svr <- sqrt(mean((pred_svr - test_y)^ 2))
+r2_svr <- cor(pred_svr, test_y) ^ 2
+
+cat("SVR RMSE:", round(rmse_svr,3), "\n R square SVR:" , round(r2_svr, 3))
+
+svr_plot <- ggplot(data.frame(actual = test_y, predicted = pred_svr), aes(actual, predicted)) +
+geom_point(color = "blue") + geom_smooth(method = "lm", color = "red") +
+labs(title = "Actual vs Predicted Happiness (SVR)")
+
+xgboost_plot <- ggplot(data.frame(actual = test_y, predicted = pred), aes(actual, predicted)) +
+geom_point(color = "blue") + geom_smooth(method = "lm", color = "red") +
+labs(title = "Actual vs Predicted Happiness (SVR)")
+
+combined <- data.frame(
+actual = c(test_y, test_y), predicted = c(pred, pred_svr), model = rep(c("XGBoost", "SVR"), each = length(test_y))
+)
+
+combined_plot <- ggplot(combined, aes(actual, predicted, color = model)) +
+geom_point(color = "blue") + geom_smooth(method = "lm", se= FALSE) +
+labs(title = "Actual vs Predicted Happiness")
+combined_plot
+
+
+r2_lm <- summary(linear)$r.squared
+rmse_lm <- sqrt(mean(linear$residuals^2))
+
+results <- data.frame(
+Model = c("Multi-Linear Regression", "XGBoost", "SVR"),
+RMSE = c(rmse_lm, rmse, rmse_svr),
+R2 = c(r2_lm, r2, r2_svr)
+)
+results
+
+#Pricipal Component Analysis
+
+
+library(factoextra)
+library(FactoMineR)
+
+data_scaled <- scale(data_new)
+
+pca <- PCA(data_scaled, scale.unit = TRUE, graph = FALSE)
+
+fviz_eig(pca, addlabels = TRUE, barfill = "blue") + labs(title = "Variance explained by PCA")
+
+fviz_pca_biplot(pca, repel = TRUE, col.var = "blue", col.ind = "gray40", labelsize = 3)
+```
+
